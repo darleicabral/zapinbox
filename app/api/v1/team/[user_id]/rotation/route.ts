@@ -17,10 +17,13 @@ import { z } from "zod";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { loadAuthUser, resolveActiveOrg } from "@/lib/auth/server";
-import { canManageTeam } from "@/lib/auth/permissions";
+import { canManageMember, canManageTeam } from "@/lib/auth/permissions";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
+
+type Role = "viewer" | "agent" | "manager" | "admin";
 
 const bodySchema = z.object({
   paused_until: z
@@ -58,7 +61,7 @@ export async function PATCH(
   const supabase = await createClient();
   const { data: target, error: fetchErr } = await supabase
     .from("user_organizations")
-    .select("id, user_id, revoked_at")
+    .select("id, user_id, role, revoked_at")
     .eq("organization_id", activeOrg.orgId)
     .eq("user_id", targetUserId)
     .maybeSingle();
@@ -66,14 +69,30 @@ export async function PATCH(
   if (!target) return fail("not_found", "Membro não encontrado.", 404, { requestId });
   if (target.revoked_at) return fail("state_conflict", "Membro está revogado.", 409, { requestId });
 
-  const { error: updErr } = await supabase
+  if (!canManageMember(activeOrg.role as Role, target.role as Role)) {
+    return fail("forbidden_role", "Gerente não altera administrador.", 403, { requestId });
+  }
+
+  // Client ADMIN de propósito: a RLS de UPDATE é só de admin, e o UPDATE do
+  // gerente afetava zero linhas sem erro (30/11/2026). Só o campo da folga é
+  // gravado, com papel já conferido e organization_id vindo da sessão.
+  const { data: updated, error: updErr } = await createAdminClient()
     .from("user_organizations")
     .update({
       rotation_paused_until: input.paused_until,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", target.id);
+    .eq("id", target.id)
+    .eq("organization_id", activeOrg.orgId)
+    .is("revoked_at", null)
+    .select("id")
+    .maybeSingle();
   if (updErr) return fail("internal_error", updErr.message, 500, { requestId });
+  if (!updated) {
+    return fail("state_conflict", "A folga não foi gravada. Recarregue e tente de novo.", 409, {
+      requestId,
+    });
+  }
 
   await audit({
     action: "member.rotation_paused",

@@ -20,6 +20,8 @@ import {
   type JanelaFila,
   type ResultadoDistribuicao,
 } from "@/hooks/attendance/useFilaSemCorretor";
+import { useTeamMembers } from "@/hooks/team/useTeamMembers";
+import { estaDeFolga } from "@/lib/attendance/folga";
 import type { LeadSemCorretor } from "@/lib/attendance/fila-parada";
 import type { LinhaCorretor } from "@/lib/reports/distribuicao";
 
@@ -86,6 +88,10 @@ export function FilaSemCorretor({ corretores }: { corretores: LinhaCorretor[] })
   const [resumo, setResumo] = useState<ResultadoDistribuicao | null>(null);
   const { data, isLoading, isFetching } = useFilaSemCorretor(dias);
   const distribuir = useDistribuirLeads();
+  const { data: equipe } = useTeamMembers();
+  const deFolga = new Set(
+    (equipe?.data ?? []).filter((m) => estaDeFolga(m.rotation_paused_until)).map((m) => m.user_id),
+  );
 
   // useMemo no fallback: `?? []` cria array nova a cada render e faria o
   // useMemo de baixo recalcular sempre (o lint reclama disso, com razão).
@@ -198,6 +204,7 @@ export function FilaSemCorretor({ corretores }: { corretores: LinhaCorretor[] })
                 {podeAtender.map((c) => (
                   <option key={c.userId} value={c.userId}>
                     {c.nome}
+                    {deFolga.has(c.userId) ? " (de folga)" : ""}
                   </option>
                 ))}
               </select>
@@ -214,6 +221,12 @@ export function FilaSemCorretor({ corretores }: { corretores: LinhaCorretor[] })
               </Button>
             </div>
           </div>
+
+          {deFolga.has(alvo) && (
+            <p className="mt-2 text-xs text-warning-fg">
+              Este corretor está de folga. Se distribuir assim mesmo, ele recebe os leads.
+            </p>
+          )}
 
           {selecionados.length > BLOCO && (
             <p className="mt-2 text-xs text-muted-foreground">

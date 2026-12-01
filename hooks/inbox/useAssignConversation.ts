@@ -11,6 +11,8 @@ interface AssignArgs {
   user_id: string;
   /** Só pro texto do aviso na tela. */
   nome_do_corretor: string;
+  /** Não bloqueia: só avisa o gestor de que o corretor está de folga. */
+  de_folga?: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export function useAssignConversation() {
     onSuccess: (resp, args) => {
       qc.invalidateQueries({ queryKey: ["conversations"] });
       qc.invalidateQueries({ queryKey: ["conversation", args.conversation_id] });
+      if (args.de_folga) toast.warning(`${args.nome_do_corretor} está de folga.`);
       const avisou = resp?.data?.notified !== false;
       if (avisou) {
         toast.success(`Atribuído a ${args.nome_do_corretor}, que foi avisado no WhatsApp`);

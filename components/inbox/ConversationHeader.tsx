@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Phone, ArrowRight, CaretDown, Check } from "@/lib/ui/icons";
 import { useAuth, useActiveOrg } from "@/hooks/auth/AuthProvider";
+import { estaDeFolga } from "@/lib/attendance/folga";
 import { hasPosvendaModule } from "@/lib/modules";
 import {
   DropdownMenu,
@@ -145,6 +146,7 @@ export function ConversationHeader({ conversation }: Props) {
                           conversation_id: conversation.id,
                           user_id: m.user_id,
                           nome_do_corretor: nomeCurto(m),
+                          de_folga: estaDeFolga(m.rotation_paused_until),
                         })
                       }
                     >
@@ -152,6 +154,9 @@ export function ConversationHeader({ conversation }: Props) {
                         {m.full_name?.trim() || m.email || m.user_id.slice(0, 8)}
                       </span>
                       {ehDono && <Check size={12} weight="bold" aria-hidden />}
+                      {estaDeFolga(m.rotation_paused_until) && (
+                        <span className="text-xs text-warning-fg">de folga</span>
+                      )}
                       {!m.notify_whatsapp_e164 && (
                         <span className="text-xs text-muted-foreground">sem zap</span>
                       )}
