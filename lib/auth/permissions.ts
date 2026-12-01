@@ -29,7 +29,14 @@ export function canAssignRole(actorRole: Role, roleToAssign: Role): boolean {
 }
 
 /**
- * Pode mexer NESTE membro (mudar nível, revogar, definir WhatsApp de avisos)?
+ * Mudar o nível de quem já é membro: só admin (decisão Darlei, 01/12/2026).
+ */
+export function canChangeRole(role: Role | undefined): boolean {
+  return role === "admin";
+}
+
+/**
+ * Pode mexer NESTE membro (revogar, folga, WhatsApp de avisos)?
  * Gerente não toca em admin.
  */
 export function canManageMember(actorRole: Role, targetRole: Role): boolean {

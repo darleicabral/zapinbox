@@ -43,6 +43,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { RoleCapabilities, ROLE_LABEL } from "@/components/team/RoleCapabilities";
+import { useActiveOrg } from "@/hooks/auth/AuthProvider";
+import { canChangeRole } from "@/lib/auth/permissions";
 import { ROLES, type Role } from "@/lib/schemas/team";
 import { DotsThree } from "@/lib/ui/icons";
 
@@ -60,6 +62,7 @@ export function TeamMembersClient({ currentUserId, canManage }: Props) {
   const { data, isLoading, isError } = useTeamMembers();
   const { data: channels } = useChannelSessions();
   const changeRole = useChangeRole();
+  const podeMudarNivel = canChangeRole(useActiveOrg()?.role);
   const revoke = useRevokeMember();
   const setNotifyPhone = useSetNotifyPhone();
   const setChannels = useSetMemberChannels();
@@ -220,14 +223,16 @@ export function TeamMembersClient({ currentUserId, canManage }: Props) {
                         ) : null}
                         {m.user_id !== currentUserId ? (
                           <>
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setPendingRole(m.role as Role);
-                                setRoleDialog(m);
-                              }}
-                            >
-                              Mudar role
-                            </DropdownMenuItem>
+                            {podeMudarNivel ? (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setPendingRole(m.role as Role);
+                                  setRoleDialog(m);
+                                }}
+                              >
+                                Mudar nível
+                              </DropdownMenuItem>
+                            ) : null}
                             <DropdownMenuItem
                               className="text-destructive focus:text-destructive"
                               onClick={() => setRevokeDialog(m)}

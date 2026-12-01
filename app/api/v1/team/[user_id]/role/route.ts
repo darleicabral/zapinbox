@@ -13,7 +13,7 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { ApiError } from "@/lib/api/types";
 import { audit } from "@/lib/audit";
 import { loadAuthUser, resolveActiveOrg } from "@/lib/auth/server";
-import { canAssignRole, canManageMember, canManageTeam } from "@/lib/auth/permissions";
+import { canChangeRole } from "@/lib/auth/permissions";
 import { changeRoleSchema, validateRequest } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/server";
 
@@ -30,8 +30,8 @@ export async function PATCH(
   if (!authUser) return fail("unauthenticated", "Auth required.", 401, { requestId });
   const activeOrg = await resolveActiveOrg(authUser);
   if (!activeOrg) return fail("forbidden_tenant", "Sem organização ativa.", 403, { requestId });
-  if (!canManageTeam(activeOrg.role)) {
-    return fail("forbidden_role", "Apenas gerentes e admins podem alterar níveis.", 403, {
+  if (!canChangeRole(activeOrg.role)) {
+    return fail("forbidden_role", "Apenas administradores podem alterar níveis.", 403, {
       requestId,
     });
   }
@@ -63,19 +63,6 @@ export async function PATCH(
     return fail("state_conflict", "Membro está revogado.", 409, { requestId });
   }
 
-  // Gerente administra a equipe MENOS os admins: não rebaixa admin nem promove
-  // ninguém a admin (senão viraria admin sozinho). Ver lib/auth/permissions.ts.
-  if (!canManageMember(activeOrg.role, target.role as "viewer" | "agent" | "manager" | "admin")) {
-    return fail("forbidden_role", "Gerente não altera o nível de um administrador.", 403, {
-      requestId,
-    });
-  }
-  if (!canAssignRole(activeOrg.role, input.role)) {
-    return fail("forbidden_role", "Gerente não pode promover alguém a administrador.", 403, {
-      requestId,
-    });
-  }
-
   if (target.role === "admin" && input.role !== "admin") {
     const { count, error: countErr } = await supabase
       .from("user_organizations")
@@ -91,11 +78,18 @@ export async function PATCH(
     }
   }
 
-  const { error: updErr } = await supabase
+  const { data: updated, error: updErr } = await supabase
     .from("user_organizations")
     .update({ role: input.role, updated_at: new Date().toISOString() })
-    .eq("id", target.id);
+    .eq("id", target.id)
+    .select("id")
+    .maybeSingle();
   if (updErr) return fail("internal_error", updErr.message, 500, { requestId });
+  if (!updated) {
+    return fail("state_conflict", "O nível não foi gravado. Recarregue e tente de novo.", 409, {
+      requestId,
+    });
+  }
 
   await audit({
     action: "member.role_changed",

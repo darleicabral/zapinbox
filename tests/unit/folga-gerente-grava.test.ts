@@ -60,10 +60,12 @@ vi.mock("@/lib/auth/server", () => ({
   loadAuthUser: async () => ({ id: "gestor" }),
   resolveActiveOrg: async () => ({ orgId: "org1", role: h.papel }),
 }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => cliente(() => false) }));
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => cliente(() => h.papel === "admin") }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => cliente(() => h.adminGrava) }));
 
 import { PATCH } from "@/app/api/v1/team/[user_id]/rotation/route";
+import { PATCH as PATCH_FONE } from "@/app/api/v1/team/[user_id]/notify-phone/route";
+import { PATCH as PATCH_NIVEL } from "@/app/api/v1/team/[user_id]/role/route";
 import { estaDeFolga } from "@/lib/attendance/folga";
 
 const ATE = "2030-01-01T03:00:00.000Z";
@@ -112,6 +114,44 @@ it.each([
   expect((await chama(alvo)).status).toBe(status);
   expect(h.linhas.every((r) => !r.rotation_paused_until)).toBe(true);
   expect(h.audit).not.toHaveBeenCalled();
+});
+
+const manda = (rota: typeof PATCH, user_id: string, body: Linha) =>
+  rota(new Request("http://x", { method: "PATCH", body: JSON.stringify(body) }) as never, {
+    params: Promise.resolve({ user_id }),
+  });
+const FONE = { notify_whatsapp_e164: "+5531999998888" };
+
+it("telefone definido pelo gerente fica gravado", async () => {
+  expect((await manda(PATCH_FONE, "robson", FONE)).status).toBe(200);
+  expect(h.linhas[0]).toMatchObject({ ...FONE, role: "agent" });
+});
+
+it("telefone não gravado vira erro, sem audit", async () => {
+  h.adminGrava = false;
+  expect((await manda(PATCH_FONE, "robson", FONE)).status).toBe(409);
+  expect(h.audit).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["agent", "robson", 403],
+  ["manager", "dono", 403],
+  ["manager", "outro", 404],
+])("telefone: %s sobre %s responde %i", async (papel, alvo, status) => {
+  h.papel = papel;
+  expect((await manda(PATCH_FONE, alvo, FONE)).status).toBe(status);
+  expect(h.linhas.every((r) => !r.notify_whatsapp_e164)).toBe(true);
+});
+
+it.each([
+  ["agent", 403, "agent"],
+  ["manager", 403, "agent"],
+  ["admin", 200, "manager"],
+])("nível: %s responde %i", async (papel, status, final) => {
+  h.papel = papel;
+  expect((await manda(PATCH_NIVEL, "robson", { role: "manager" })).status).toBe(status);
+  expect(h.linhas[0]!.role).toBe(final);
+  expect(h.audit).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
 });
 
 it("folga vale só no futuro", () => {

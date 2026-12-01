@@ -1,6 +1,6 @@
 /**
  * PATCH /api/v1/team/[user_id]/notify-phone — define/limpa o número de WhatsApp
- * do membro para receber avisos de novo lead (C4). Admin-only.
+ * do membro para receber avisos de novo lead (C4). Gerente pra cima; gerente não altera admin.
  *
  * Body: { notify_whatsapp_e164: string | null }  (E.164, ex. "+5531999998888";
  * null/"" limpa e desativa a notificação pra esse membro).
@@ -12,10 +12,13 @@ import { z } from "zod";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { loadAuthUser, resolveActiveOrg } from "@/lib/auth/server";
-import { canManageTeam } from "@/lib/auth/permissions";
+import { canManageMember, canManageTeam } from "@/lib/auth/permissions";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
+
+type Role = "viewer" | "agent" | "manager" | "admin";
 
 const bodySchema = z.object({
   notify_whatsapp_e164: z
@@ -38,7 +41,7 @@ export async function PATCH(
   const activeOrg = await resolveActiveOrg(authUser);
   if (!activeOrg) return fail("forbidden_tenant", "Sem organização ativa.", 403, { requestId });
   if (!canManageTeam(activeOrg.role)) {
-    return fail("forbidden_role", "Apenas admins podem definir o WhatsApp de notificação.", 403, {
+    return fail("forbidden_role", "Apenas gestores podem definir o WhatsApp de notificação.", 403, {
       requestId,
     });
   }
@@ -55,7 +58,7 @@ export async function PATCH(
   const supabase = await createClient();
   const { data: target, error: fetchErr } = await supabase
     .from("user_organizations")
-    .select("id, user_id, revoked_at")
+    .select("id, user_id, role, revoked_at")
     .eq("organization_id", activeOrg.orgId)
     .eq("user_id", targetUserId)
     .maybeSingle();
@@ -63,14 +66,29 @@ export async function PATCH(
   if (!target) return fail("not_found", "Membro não encontrado.", 404, { requestId });
   if (target.revoked_at) return fail("state_conflict", "Membro está revogado.", 409, { requestId });
 
-  const { error: updErr } = await supabase
+  if (!canManageMember(activeOrg.role as Role, target.role as Role)) {
+    return fail("forbidden_role", "Gerente não altera administrador.", 403, { requestId });
+  }
+
+  // Client ADMIN pelo mesmo motivo da folga (rotation/route.ts): a RLS de UPDATE
+  // é só de admin e ignorava a gravação do gerente sem erro.
+  const { data: updated, error: updErr } = await createAdminClient()
     .from("user_organizations")
     .update({
       notify_whatsapp_e164: input.notify_whatsapp_e164,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", target.id);
+    .eq("id", target.id)
+    .eq("organization_id", activeOrg.orgId)
+    .is("revoked_at", null)
+    .select("id")
+    .maybeSingle();
   if (updErr) return fail("internal_error", updErr.message, 500, { requestId });
+  if (!updated) {
+    return fail("state_conflict", "O telefone não foi gravado. Recarregue e tente de novo.", 409, {
+      requestId,
+    });
+  }
 
   await audit({
     action: "member.notify_phone_changed",
