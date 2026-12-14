@@ -168,8 +168,30 @@ export function pareceRaciocinio(paragrafo: string): boolean {
   return MARCADORES_DE_RACIOCINIO.some((rx) => rx.test(paragrafo));
 }
 
+/**
+ * Tira a marcação de raciocínio do modelo (`<think>`/`</think>`) da resposta.
+ *
+ * 🐛 14/12/2026 — 6 mensagens da Avant (30/09 a 13/12) chegaram ao lead com
+ * "</think>" no meio, sempre COLADA entre duas falas boas que deviam ser balões:
+ * "Só confirmando aqui a disponibilidade da agenda para quarta-feira à
+ * tarde.</think>Vou te encaminhar pro Cleber, nosso corretor...". O DeepSeek
+ * fecha um bloco de pensamento que nunca abriu e segue falando.
+ *
+ * Por isso a etiqueta SOLTA vira quebra de balão, e o texto em volta fica: ele é
+ * fala de verdade nos 6 casos medidos. Só um bloco COMPLETO
+ * `<think>...</think>` é raciocínio e sai inteiro. O que sobrar de deliberação
+ * nos balões o `pareceRaciocinio` ainda pega.
+ */
+const BLOCO_DE_PENSAMENTO = /<\s*think(?:ing)?\s*>[\s\S]*?<\s*\/\s*think(?:ing)?\s*>/gi;
+const ETIQUETA_DE_PENSAMENTO = /<\s*\/?\s*think(?:ing)?\s*>/gi;
+
+/** Pura, pra dar pra testar sem banco. */
+export function limparMarcasDePensamento(text: string): string {
+  return text.replace(BLOCO_DE_PENSAMENTO, "\n\n").replace(ETIQUETA_DE_PENSAMENTO, "\n\n");
+}
+
 export function splitIntoBalloons(text: string, maxPartes = MAX_BALOES): string[] {
-  const brutas = text
+  const brutas = limparMarcasDePensamento(text)
     .split(/\n[ \t]*\n+/)
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
