@@ -17,6 +17,8 @@
  *    inatividade (agora − last_inbound_at) cruza `after_minutes`. Etapa com
  *    `discard:true` encerra: move o lead pra "perdido" e resolve a conversa.
  *  - Respeita expediente, opt-out (contato bloqueado por STOP) e throttle.
+ *  - Com o rodízio ligado, lead calado 15 min depois da IA vai pro corretor
+ *    LIGAR em vez de levar toque (14/12/2026, lib/attendance/sem-resposta.ts).
  *
  * Service-role: filtra organization_id em toda query.
  */
@@ -26,9 +28,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendMessageHandler } from "@/app/api/v1/messages/_handler";
 import {
   inBusinessHours,
+  loadAttendanceSettings,
   minutosDesdeAberturaDaJanela,
   type BusinessHours,
 } from "@/lib/attendance/rotation";
+import { decidirSemResposta, encaminharSemResposta } from "@/lib/attendance/sem-resposta";
 
 import { logger } from "@/lib/logger";
 
@@ -55,6 +59,8 @@ export interface FollowupSweepSummary {
   reset: number;
   /** Cadencia encerrada porque o lead recusou (ver leadRecusou). */
   recusados: number;
+  /** Lead calado 15+ min depois da IA, mandado pro corretor LIGAR (sem-resposta.ts). */
+  encaminhados: number;
   errors: string[];
 }
 
@@ -561,6 +567,12 @@ async function sweepOrg(
     return;
   }
 
+  // Encaminhar ao corretor quem parou de responder a IA (14/12/2026). Só com o
+  // rodízio ligado: é ele que escolhe o corretor. Desligado, vale a cadência.
+  const atendimento = await loadAttendanceSettings(admin, orgId);
+  const encaminharLigado = !!atendimento?.enabled;
+  let encaminhadosNestaOrg = 0;
+
   const { data: rows } = await admin
     .from("conversations")
     .select(
@@ -744,6 +756,39 @@ async function sweepOrg(
       }
     }
 
+    // ── Lead calado 15+ min depois da IA → corretor LIGA (14/12/2026) ──────
+    // Vem ANTES da etapa de propósito: o 1º toque da Avant também vence aos 15
+    // min, e o lead não pode levar "ainda tá por aí?" enquanto o corretor é
+    // mandado ligar. Atribuída, a conversa sai da cadência na próxima passada
+    // pela trava de `assigned_to_user_id`. Sem corretor elegível, segue o toque
+    // normal como rede. Ver lib/attendance/sem-resposta.ts.
+    {
+      // `respostaDeVerdade` já é a última fala nossa que não é cadência, e veio
+      // depois da última do lead (senão a conversa tinha saído lá em cima).
+      const minDesdeRespostaDaIa = (now - new Date(respostaDeVerdade.sent_at).getTime()) / 60_000;
+      const decisao = decidirSemResposta({
+        encaminharLigado,
+        minDesdeRespostaDaIa,
+        minutosDesdeAberturaMin: desdeAberturaMin,
+        encaminhadosNestaPassada: encaminhadosNestaOrg,
+      });
+      if (decisao === "esperar") continue;
+      if (decisao === "encaminhar") {
+        const corretor = await encaminharSemResposta(admin, {
+          organizationId: orgId,
+          conversationId: conv.id,
+          now: new Date(now),
+          minSemResposta: minDesdeRespostaDaIa,
+        });
+        if (corretor) {
+          encaminhadosNestaOrg += 1;
+          summary.encaminhados += 1;
+          continue;
+        }
+        // Sem corretor elegível: o toque normal sai como rede.
+      }
+    }
+
     if (conv.followup_step >= steps.length) continue;
     const inactivityMin = (now - lastInbound) / 60_000;
 
@@ -868,6 +913,7 @@ export async function sweepFollowups(
     discarded: 0,
     reset: 0,
     recusados: 0,
+    encaminhados: 0,
     errors: [],
   };
   const now = (opts.now ?? new Date()).getTime();

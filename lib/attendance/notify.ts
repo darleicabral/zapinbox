@@ -28,7 +28,39 @@ import { resolveChatIdChecked, sendWAHA } from "@/lib/waha/send";
  * foram removidos ("o lead nunca deve passar adiante" / "nao precisa alertar").
  * Ficam no tipo porque o texto deles ja esta escrito e revisado.
  */
-export type NotifyKind = "assigned" | "reassigned" | "escalated" | "sla_alert";
+export type NotifyKind = "assigned" | "reassigned" | "escalated" | "sla_alert" | "sem_resposta";
+
+/**
+ * Texto pedido pelo Darlei em 14/12/2026, palavra por palavra: o lead parou de
+ * responder a IA e o corretor tem de LIGAR, nao mandar mensagem.
+ */
+export const TEXTO_SEM_RESPOSTA = "Cliente não interagiu via mensagem. Favor LIGAR";
+
+/** Primeira linha do aviso (e titulo do push). Pura, pra ser testavel. */
+export function cabecalhoDoAviso(kind: NotifyKind): string {
+  switch (kind) {
+    case "sem_resposta":
+      return `📞 ${TEXTO_SEM_RESPOSTA}`;
+    // "cobre o atendimento" era de COBRAR, mas lê igual a COBRIR e o Darlei
+    // perguntou o que significava. O texto agora diz o fato, e a
+    // `observacao` completa com quem está com o lead e há quanto tempo.
+    case "sla_alert":
+      return "🚨 Cliente esperando resposta";
+    case "escalated":
+      return "⚠️ Lead sem atendimento — assumiu o comando";
+    case "reassigned":
+      return "🔁 Lead repassado pra você";
+    default:
+      return "🔔 Novo lead pra você";
+  }
+}
+
+/** "+5531999998888" -> "(31) 99999-8888". Fora do padrao BR, devolve os digitos. */
+export function telefoneLegivel(e164: string): string {
+  const d = e164.replace(/\D/g, "");
+  const m = d.match(/^55(\d{2})(\d{4,5})(\d{4})$/);
+  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : `+${d}`;
+}
 
 function formatBRL(cents: number | null, currency: string | null): string {
   if (cents == null) return "";
@@ -173,17 +205,7 @@ export async function notifyAssigneeNewLead(
       property = Array.isArray(p) ? (p[0] ?? null) : (p ?? null);
     }
 
-    const header =
-      args.kind === "sla_alert"
-        // "cobre o atendimento" era de COBRAR, mas lê igual a COBRIR e o Darlei
-        // perguntou o que significava. O texto agora diz o fato, e a
-        // `observacao` completa com quem está com o lead e há quanto tempo.
-        ? "🚨 Cliente esperando resposta"
-        : args.kind === "escalated"
-          ? "⚠️ Lead sem atendimento — assumiu o comando"
-          : args.kind === "reassigned"
-            ? "🔁 Lead repassado pra você"
-            : "🔔 Novo lead pra você";
+    const header = cabecalhoDoAviso(args.kind);
 
     // 5) Push nativo (PWA) — independente do WhatsApp; noop sem VAPID/assinatura.
     const pushExtra = property?.title
@@ -237,6 +259,8 @@ export async function notifyAssigneeNewLead(
     const base = (env.NEXT_PUBLIC_APP_URL || "https://crm.zapinbox.com.br").replace(/\/$/, "");
     const crmLink = `${base}/app/inbox/${args.conversationId}`;
     const lines: string[] = [header, "", `👤 *${contactName}*`];
+    // Aviso de LIGAR traz o numero escrito: o corretor toca e liga, sem abrir o zap.
+    if (args.kind === "sem_resposta" && leadPhone) lines.push(`📞 Ligar: ${telefoneLegivel(leadPhone)}`);
     if (waLink) lines.push(`💬 Falar no WhatsApp: ${waLink}`);
     // Antes do resumo de propósito: é o dado que muda a AÇÃO do corretor agora.
     const aviso = args.observacao?.trim();
