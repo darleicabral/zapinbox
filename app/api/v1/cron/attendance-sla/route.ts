@@ -16,6 +16,7 @@ import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sweepAttendanceSla } from "@/lib/attendance/sla";
 import { varrerAlarmes } from "@/lib/ops/alarme-runs";
+import { avisarForaDoWhatsApp, repoSupabase, varrerSessoes } from "@/lib/ops/alarme-sessao";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,27 @@ async function handle(req: NextRequest): Promise<Response> {
   if (env.INTERNAL_SECRET) accepted.push(env.INTERNAL_SECRET);
   if (accepted.length === 0 || !provided || !accepted.includes(provided)) {
     return fail("forbidden", "Cron secret missing or invalid.", 403, { requestId });
+  }
+
+  // 📵 O ALARME DE WHATSAPP CAÍDO TAMBÉM PEGA CARONA, pelo mesmo motivo: é o
+  // tick de minuto que já existe. Em 30/11 e 14/12/2026 a sessão do WAHA caiu
+  // (erro 405) e ninguém soube por horas. O aviso sai por push/e-mail/Sentry,
+  // nunca pelo WhatsApp, que é justamente o que caiu. Custa duas leituras
+  // pequenas por passada e só grava quando o estado da sessão muda. Ver
+  // lib/ops/alarme-sessao.ts. Roda ANTES da distribuição: se a varredura de
+  // atendimento quebrar e devolver 500, o alarme de queda não pode ir junto.
+  // E falha aqui não derruba a distribuição.
+  try {
+    const adminSessao = createAdminClient();
+    const sessao = await varrerSessoes(repoSupabase(adminSessao), avisarForaDoWhatsApp(adminSessao));
+    if (sessao.alarmes > 0 || sessao.voltas > 0 || sessao.errors.length > 0) {
+      logger.warn("[attendance-sla.cron] alarme de sessao", { ...sessao, requestId });
+    }
+  } catch (err) {
+    logger.error("[attendance-sla.cron] varredura de sessao falhou (ignorada)", {
+      error: err instanceof Error ? err.message : String(err),
+      requestId,
+    });
   }
 
   let summary;
