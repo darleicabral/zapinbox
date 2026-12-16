@@ -22,6 +22,8 @@ import { logger } from "@/lib/logger";
 import { sendPushToUser } from "@/lib/push/send";
 import { resolveChatIdChecked, sendWAHA } from "@/lib/waha/send";
 
+import { adiarAviso, ehMadrugada } from "./aviso-noturno";
+
 /**
  * 'assigned' e 'reassigned' sao os que saem hoje. 'escalated' e 'sla_alert'
  * ficaram sem uso em 04/09/2026, quando o repasse e a cobranca de 1a resposta
@@ -93,8 +95,34 @@ export async function notifyAssigneeNewLead(
      * precisa ver isso antes de ligar na hora errada.
      */
     observacao?: string | null;
+    /**
+     * De madrugada (22h às 8h de Brasília) o aviso não sai: fica guardado e o
+     * cron manda às 8h. Só o handoff da IA liga isto; os outros caminhos já
+     * rodam dentro do expediente. Ver lib/attendance/aviso-noturno.ts.
+     */
+    segurarNaMadrugada?: boolean;
+    agora?: Date;
   },
 ): Promise<boolean> {
+  if (
+    args.segurarNaMadrugada &&
+    (args.kind === "assigned" || args.kind === "reassigned") &&
+    ehMadrugada(args.agora ?? new Date())
+  ) {
+    const guardado = await adiarAviso(
+      admin,
+      {
+        organizationId: args.organizationId,
+        conversationId: args.conversationId,
+        assigneeUserId: args.assigneeUserId,
+        kind: args.kind,
+        observacao: args.observacao ?? null,
+      },
+      args.agora ?? new Date(),
+    );
+    // Se nem guardar deu, manda agora: acordar o corretor é melhor que perder o lead.
+    if (guardado) return true;
+  }
   try {
     // 1) Contato do lead: nome + telefone (p/ montar o link clicável do WhatsApp).
     const { data: conv } = await admin

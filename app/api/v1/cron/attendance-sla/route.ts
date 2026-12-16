@@ -15,6 +15,8 @@ import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sweepAttendanceSla } from "@/lib/attendance/sla";
+import { liberarAvisosAdiados, repoAvisosSupabase } from "@/lib/attendance/aviso-noturno";
+import { notifyAssigneeNewLead } from "@/lib/attendance/notify";
 import { varrerAlarmes } from "@/lib/ops/alarme-runs";
 import { avisarForaDoWhatsApp, repoSupabase, varrerSessoes } from "@/lib/ops/alarme-sessao";
 
@@ -51,6 +53,32 @@ async function handle(req: NextRequest): Promise<Response> {
     }
   } catch (err) {
     logger.error("[attendance-sla.cron] varredura de sessao falhou (ignorada)", {
+      error: err instanceof Error ? err.message : String(err),
+      requestId,
+    });
+  }
+
+  // 🌙 AVISOS DE MADRUGADA: o handoff da IA entre 22h e 8h guarda o aviso do
+  // corretor em vez de acordá-lo (Gilvam, 02h42 de 15/12/2026). Fora desse
+  // horário, cada tick manda até 10 guardados. Ver lib/attendance/aviso-noturno.ts.
+  // Antes da distribuição, pelo mesmo motivo do alarme: um 500 lá não pode
+  // segurar os avisos aqui. Falha aqui não derruba nada.
+  try {
+    const adminAviso = createAdminClient();
+    const avisos = await liberarAvisosAdiados(repoAvisosSupabase(adminAviso), (aviso, observacao) =>
+      notifyAssigneeNewLead(adminAviso, {
+        organizationId: aviso.organizationId,
+        conversationId: aviso.conversationId,
+        assigneeUserId: aviso.assigneeUserId,
+        kind: aviso.kind,
+        observacao,
+      }),
+    );
+    if (avisos.liberados > 0 || avisos.descartados > 0 || avisos.falhas > 0) {
+      logger.info("[attendance-sla.cron] avisos de madrugada liberados", { ...avisos, requestId });
+    }
+  } catch (err) {
+    logger.error("[attendance-sla.cron] liberacao de avisos falhou (ignorada)", {
       error: err instanceof Error ? err.message : String(err),
       requestId,
     });

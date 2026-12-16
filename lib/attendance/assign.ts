@@ -128,6 +128,7 @@ export async function assignAndNotify(
         conversationId: args.conversationId,
         assigneeUserId: donoAtual,
         kind: "assigned",
+        segurarNaMadrugada: true,
         observacao: args.observacao ?? null,
       });
       return {
@@ -177,6 +178,7 @@ export async function assignAndNotify(
       conversationId: args.conversationId,
       assigneeUserId: escolhido,
       kind: "assigned",
+      segurarNaMadrugada: true,
       observacao: args.observacao ?? null,
     });
 
